@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IAM security audit</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #eef1f4;
+    --surface: #ffffff;
+    --ink: #17212b;
+    --muted: #5b6877;
+    --line: #d6dce3;
+    --accent: #1f4e79;
+    --high: #b42318;
+    --high-bg: #fdecea;
+    --med: #8a5300;
+    --med-bg: #fcefd2;
+    --ok: #17663a;
+    --ok-bg: #e1f3e8;
+    --sans: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    line-height: 1.5;
+  }
+
+  main { max-width: 1040px; margin: 0 auto; padding: 40px 20px 64px; }
+
+  h1 { margin: 0 0 4px; font-size: 1.75rem; font-weight: 600; letter-spacing: -0.01em; }
+  .lede { margin: 0 0 28px; color: var(--muted); max-width: 60ch; }
+
+  /* Controls */
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end;
+    padding: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+  }
+  .field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 260px; }
+  .field label { font-size: 0.85rem; font-weight: 500; }
+  .field input {
+    font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 4px; background: #fff;
+  }
+  button {
+    font: inherit; font-weight: 500; padding: 9px 16px; border-radius: 4px; cursor: pointer;
+    border: 1px solid var(--accent); background: var(--accent); color: #fff;
+  }
+  button.secondary { background: #fff; color: var(--accent); }
+  button:disabled { opacity: 0.6; cursor: progress; }
+  button:focus-visible, input:focus-visible { outline: 3px solid #7aa7d1; outline-offset: 2px; }
+
+  #status { min-height: 1.5em; margin: 12px 0 0; color: var(--muted); font-size: 0.9rem; }
+  #status.error { color: var(--high); font-weight: 500; }
+
+  /* Source tabs */
+  .tabs { display: flex; gap: 24px; margin: 0 0 16px; border-bottom: 1px solid var(--line); }
+  .tabs button {
+    background: none; color: var(--muted); border: 0; border-bottom: 3px solid transparent;
+    border-radius: 0; padding: 8px 2px; margin-bottom: -1px;
+  }
+  .tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+  .notes { margin: 10px 0 0; color: var(--muted); font-size: 0.88rem; }
+
+  /* Summary */
+  #results[hidden] { display: none; }
+
+  .banner {
+    margin: 20px 0 0; padding: 12px 16px; border-radius: 6px; border: 1px solid;
+    font-size: 0.95rem;
+  }
+  .banner.bad { background: var(--high-bg); border-color: #f1b8b2; color: var(--high); }
+  .banner.good { background: var(--ok-bg); border-color: #b5dec4; color: var(--ok); }
+  .banner strong { display: block; margin-bottom: 2px; }
+  .banner ul { margin: 4px 0 0; padding-left: 18px; }
+
+  .summary {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 1px; margin: 20px 0; background: var(--line);
+    border: 1px solid var(--line); border-radius: 6px; overflow: hidden;
+  }
+  .summary div { background: var(--surface); padding: 14px 16px; }
+  .summary dt { margin: 0; font-size: 0.85rem; color: var(--muted); }
+  .summary dd { margin: 2px 0 0; font-size: 1.6rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .summary dd.bad { color: var(--high); }
+  .summary dd.warn { color: var(--med); }
+
+  .meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .meta label { font-size: 0.9rem; display: flex; gap: 8px; align-items: center; }
+  .meta small { color: var(--muted); }
+
+  /* Table */
+  .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+  table { width: 100%; border-collapse: collapse; min-width: 720px; }
+  th, td { padding: 12px 14px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+  th { font-size: 0.85rem; font-weight: 600; color: var(--muted); background: #f8fafb; }
+  tr:last-child td { border-bottom: 0; }
+  td.user { font-family: var(--mono); font-size: 0.9rem; word-break: break-all; }
+  td .sub { display: block; color: var(--muted); font-size: 0.82rem; }
+
+  .badge {
+    display: inline-block; margin: 0 6px 6px 0; padding: 2px 8px; border-radius: 3px;
+    font-size: 0.82rem; font-weight: 500;
+  }
+  .badge.high { background: var(--high-bg); color: var(--high); }
+  .badge.medium { background: var(--med-bg); color: var(--med); }
+  .badge.ok { background: var(--ok-bg); color: var(--ok); }
+
+  .stale { color: var(--med); font-weight: 500; }
+  .empty { padding: 24px; color: var(--muted); }
+
+  footer { margin-top: 28px; color: var(--muted); font-size: 0.85rem; max-width: 70ch; }
+
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>IAM security audit</h1>
+  <p class="lede">Checks every IAM user in the AWS account for missing MFA, old access keys, inactivity, and admin rights.</p>
+
+  <div class="tabs" role="tablist" aria-label="Identity source">
+    <button type="button" role="tab" data-source="aws" aria-selected="true">AWS IAM</button>
+    <button type="button" role="tab" data-source="entra" aria-selected="false">Microsoft Entra ID</button>
+  </div>
+
+  <section class="controls" aria-label="Run an audit">
+    <div class="field">
+      <label for="api-key">API key</label>
+      <input id="api-key" type="password" autocomplete="off" placeholder="Paste the key for this API">
+    </div>
+    <button id="run" type="button">Run audit</button>
+    <button id="sample" type="button" class="secondary">Load sample data</button>
+  </section>
+  <p id="status" role="status" aria-live="polite"></p>
+
+  <section id="results" hidden>
+    <div id="root-banner"></div>
+
+    <dl class="summary" id="summary"></dl>
+
+    <div class="meta">
+      <label><input type="checkbox" id="only-findings"> Show only users with findings</label>
+      <small id="generated"></small>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead id="table-head"></thead>
+        <tbody id="table-body"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer id="footnote"></footer>
+</main>
+
+<script>
+// Set these to your API Gateway invoke URLs.
+const API_URLS = {
+  aws: "https://q0vhn1il5g.execute-api.us-east-2.amazonaws.com/prod/audit",
+  entra: "https://YOUR-API-ID.execute-api.us-east-2.amazonaws.com/prod/entra",
+};
+
+const LABELS = {
+  NO_MFA: "No MFA",
+  OLD_ACCESS_KEY: "Old access key",
+  INACTIVE: "Inactive",
+  ADMIN_POLICY: "Admin access",
+  ADMIN_ROLE: "Privileged role",
+  GUEST: "Guest account",
+};
+
+// Example data so the dashboard can be viewed without an AWS account.
+const SAMPLE_AWS = {
+  generated_at: new Date().toISOString(),
+  stale_days: 90,
+  summary: { users_audited: 5, users_with_findings: 4, missing_mfa: 1, old_access_keys: 1, inactive: 1, admin_policy: 1 },
+  root: { findings: [] },
+  users: [
+    { username: "audit-admin", console_access: true, mfa_enabled: false, access_keys: [], last_activity_days: 1,
+      findings: [
+        { code: "NO_MFA", severity: "high", message: "Can sign in to the console but has no MFA device." },
+        { code: "ADMIN_POLICY", severity: "high", message: "AdministratorAccess is attached directly to this user." } ] },
+    { username: "ci-deploy-bot", console_access: false, mfa_enabled: false,
+      access_keys: [{ slot: 1, age_days: 214, last_used_days: 3 }], last_activity_days: 3,
+      findings: [{ code: "OLD_ACCESS_KEY", severity: "medium", message: "Access key 1 is 214 days old. Rotate it." }] },
+    { username: "former-contractor", console_access: true, mfa_enabled: true, access_keys: [], last_activity_days: 301,
+      findings: [{ code: "INACTIVE", severity: "medium", message: "No sign-in or key use in the last 90 days." }] },
+    { username: "helpdesk-ana", console_access: true, mfa_enabled: true, access_keys: [], last_activity_days: 0, findings: [] },
+    { username: "new-hire", console_access: true, mfa_enabled: true, access_keys: [], last_activity_days: null, findings: [] },
+  ],
+};
+
+const SAMPLE_ENTRA = {
+  generated_at: new Date().toISOString(),
+  stale_days: 90,
+  sign_in_available: true,
+  summary: { users_audited: 5, users_with_findings: 4, missing_mfa: 2, inactive: 1, guests: 1, admin_roles: 1 },
+  tenant: { findings: [] },
+  notes: [],
+  users: [
+    { username: "maria.chen@contoso.onmicrosoft.com", display_name: "Maria Chen", user_type: "Member", enabled: true,
+      mfa_registered: false, roles: ["Global Administrator"], last_activity_days: 2,
+      findings: [
+        { code: "NO_MFA", severity: "high", message: "Has no MFA method registered." },
+        { code: "ADMIN_ROLE", severity: "medium", message: "Holds privileged role: Global Administrator." } ] },
+    { username: "sam.okafor@contoso.onmicrosoft.com", display_name: "Sam Okafor", user_type: "Member", enabled: true,
+      mfa_registered: false, roles: [], last_activity_days: 12,
+      findings: [{ code: "NO_MFA", severity: "high", message: "Has no MFA method registered." }] },
+    { username: "old.intern@contoso.onmicrosoft.com", display_name: "Former intern", user_type: "Member", enabled: true,
+      mfa_registered: true, roles: [], last_activity_days: 240,
+      findings: [{ code: "INACTIVE", severity: "medium", message: "No sign-in in the last 90 days." }] },
+    { username: "vendor_fabrikam.com#EXT#@contoso.onmicrosoft.com", display_name: "Vendor contact", user_type: "Guest", enabled: true,
+      mfa_registered: null, roles: [], last_activity_days: 40,
+      findings: [{ code: "GUEST", severity: "medium", message: "Guest account from outside the organization. Confirm it is still needed." }] },
+    { username: "devon.price@contoso.onmicrosoft.com", display_name: "Devon Price", user_type: "Member", enabled: true,
+      mfa_registered: true, roles: [], last_activity_days: 4, findings: [] },
+  ],
+};
+
+const $ = (id) => document.getElementById(id);
+let source = "aws";
+const results = {};
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") node.className = v;
+    else node.setAttribute(k, v);
+  }
+  for (const child of children) {
+    node.append(child instanceof Node ? child : document.createTextNode(child));
+  }
+  return node;
+}
+
+function setStatus(message, isError = false) {
+  const status = $("status");
+  status.textContent = message;
+  status.className = isError ? "error" : "";
+}
+
+function describeDays(days) {
+  if (days === null || days === undefined) return "No activity recorded";
+  if (days === 0) return "Today";
+  return `${days} day${days === 1 ? "" : "s"} ago`;
+}
+
+const SOURCES = {
+  aws: {
+    url: API_URLS.aws,
+    sample: SAMPLE_AWS,
+    bannerTitle: "Root account",
+    okText: "MFA is on and there are no root access keys.",
+    columns: ["User", "Console and MFA", "Access keys", "Last activity", "Findings"],
+    foot: "Credential data comes from the IAM credential report, which AWS refreshes at most every four hours. Admin rights are checked only for policies attached directly to a user, not through groups.",
+  },
+  entra: {
+    url: API_URLS.entra,
+    sample: SAMPLE_ENTRA,
+    bannerTitle: "Tenant",
+    okText: "No tenant-level issues found.",
+    columns: ["User", "Type and roles", "MFA", "Last sign-in", "Findings"],
+    foot: "MFA status shows whether a user has registered a second factor. It does not show whether Conditional Access or security defaults require it. Role checks cover active assignments only, not eligible assignments in Privileged Identity Management.",
+  },
+};
+
+function renderBanner(info, notes) {
+  const cfg = SOURCES[source];
+  const holder = $("root-banner");
+  holder.replaceChildren();
+  if (info.findings.length === 0) {
+    holder.append(el("div", { class: "banner good" },
+      el("strong", {}, `${cfg.bannerTitle} looks good`), cfg.okText));
+  } else {
+    const list = el("ul");
+    info.findings.forEach((f) => list.append(el("li", {}, f.message)));
+    holder.append(el("div", { class: "banner bad" },
+      el("strong", {}, `${cfg.bannerTitle} needs attention`), list));
+  }
+  (notes || []).forEach((note) => holder.append(el("p", { class: "notes" }, note)));
+}
+
+function summaryItems(s) {
+  const tone = (n, t) => (n ? t : "");
+  if (source === "aws") {
+    return [
+      ["Users audited", s.users_audited, ""],
+      ["With findings", s.users_with_findings, tone(s.users_with_findings, "bad")],
+      ["Console users without MFA", s.missing_mfa, tone(s.missing_mfa, "bad")],
+      ["Old access keys", s.old_access_keys, tone(s.old_access_keys, "warn")],
+      ["Inactive users", s.inactive, tone(s.inactive, "warn")],
+      ["Direct admin access", s.admin_policy, tone(s.admin_policy, "bad")],
+    ];
+  }
+  return [
+    ["Users audited", s.users_audited, ""],
+    ["With findings", s.users_with_findings, tone(s.users_with_findings, "bad")],
+    ["Users without MFA", s.missing_mfa, tone(s.missing_mfa, "bad")],
+    ["Inactive users", s.inactive, tone(s.inactive, "warn")],
+    ["Guest accounts", s.guests, tone(s.guests, "warn")],
+    ["Privileged role holders", s.admin_roles, tone(s.admin_roles, "warn")],
+  ];
+}
+
+function renderSummary(summary) {
+  const dl = $("summary");
+  dl.replaceChildren();
+  summaryItems(summary).forEach(([label, value, tone]) => {
+    dl.append(el("div", {}, el("dt", {}, label), el("dd", { class: tone }, String(value))));
+  });
+}
+
+function findingsCell(user) {
+  const cell = el("td", {});
+  if (user.findings.length === 0) {
+    cell.append(el("span", { class: "badge ok" }, "No findings"));
+  } else {
+    user.findings.forEach((f) => cell.append(
+      el("span", { class: `badge ${f.severity}`, title: f.message }, LABELS[f.code] || f.code)));
+  }
+  return cell;
+}
+
+function awsRow(user, staleDays) {
+  const mfaCell = el("td", {});
+  if (!user.console_access) {
+    mfaCell.append("No console access", el("span", { class: "sub" }, "MFA not required"));
+  } else {
+    mfaCell.append(el("span", { class: `badge ${user.mfa_enabled ? "ok" : "high"}` },
+      user.mfa_enabled ? "MFA on" : "No MFA"));
+  }
+
+  const keysCell = el("td", {});
+  if (user.access_keys.length === 0) {
+    keysCell.append("None");
+  } else {
+    user.access_keys.forEach((key) => {
+      const old = key.age_days !== null && key.age_days > staleDays;
+      keysCell.append(el("span", { class: old ? "stale" : "" }, `Key ${key.slot}: ${key.age_days} days old`),
+        el("span", { class: "sub" }, `Last used: ${describeDays(key.last_used_days)}`));
+    });
+  }
+
+  return el("tr", {}, el("td", { class: "user" }, user.username), mfaCell, keysCell,
+    el("td", {}, describeDays(user.last_activity_days)), findingsCell(user));
+}
+
+function entraRow(user, signInAvailable) {
+  const userCell = el("td", { class: "user" }, user.username);
+  if (user.display_name) userCell.append(el("span", { class: "sub" }, user.display_name));
+
+  const typeCell = el("td", {}, user.user_type + (user.enabled ? "" : " (disabled)"));
+  if (user.roles.length) typeCell.append(el("span", { class: "sub" }, user.roles.join(", ")));
+
+  const mfaCell = el("td", {});
+  if (user.user_type === "Guest") {
+    mfaCell.append("Not applicable", el("span", { class: "sub" }, "Managed by home tenant"));
+  } else if (!user.enabled || user.mfa_registered === null) {
+    mfaCell.append("Not checked");
+  } else {
+    mfaCell.append(el("span", { class: `badge ${user.mfa_registered ? "ok" : "high"}` },
+      user.mfa_registered ? "MFA registered" : "No MFA"));
+  }
+
+  let last = describeDays(user.last_activity_days);
+  if (!signInAvailable) last = "Not available";
+  else if (user.last_activity_days === null) last = "No sign-in recorded";
+
+  return el("tr", {}, userCell, typeCell, mfaCell, el("td", {}, last), findingsCell(user));
+}
+
+function renderTable() {
+  const cfg = SOURCES[source];
+  const data = results[source].data;
+
+  $("table-head").replaceChildren(
+    el("tr", {}, ...cfg.columns.map((name) => el("th", { scope: "col" }, name))));
+
+  const body = $("table-body");
+  body.replaceChildren();
+  const onlyFindings = $("only-findings").checked;
+  const users = data.users.filter((u) => !onlyFindings || u.findings.length > 0);
+
+  if (users.length === 0) {
+    body.append(el("tr", {}, el("td", { colspan: "5", class: "empty" },
+      onlyFindings ? "No users have findings." : "No users found.")));
+    return;
+  }
+  users.forEach((user) => body.append(source === "aws"
+    ? awsRow(user, data.stale_days)
+    : entraRow(user, data.sign_in_available)));
+}
+
+function showResults() {
+  const entry = results[source];
+  $("footnote").textContent = SOURCES[source].foot;
+  if (!entry) {
+    $("results").hidden = true;
+    return;
+  }
+  const data = entry.data;
+  renderBanner(data.root || data.tenant, data.notes);
+  renderSummary(data.summary);
+  renderTable();
+  $("generated").textContent = `${entry.label}. Generated ${new Date(data.generated_at).toLocaleString()}.`;
+  $("results").hidden = false;
+}
+
+function setSource(name) {
+  source = name;
+  document.querySelectorAll("[role=tab]").forEach((tab) =>
+    tab.setAttribute("aria-selected", String(tab.dataset.source === name)));
+  setStatus("");
+  showResults();
+}
+
+async function runAudit() {
+  const button = $("run");
+  const target = source;
+  button.disabled = true;
+  setStatus("Running audit. This can take up to 15 seconds.");
+
+  try {
+    const key = $("api-key").value.trim();
+    const response = await fetch(SOURCES[target].url, { headers: key ? { "x-api-key": key } : {} });
+
+    if (response.status === 403) throw new Error("The API rejected the request. Check the API key.");
+    if (!response.ok) throw new Error(`The audit failed (HTTP ${response.status}). Check the Lambda logs.`);
+
+    results[target] = { data: await response.json(), label: "Live data" };
+    if (source === target) showResults();
+    setStatus("Audit complete.");
+  } catch (err) {
+    setStatus(err instanceof TypeError
+      ? "Could not reach the API. Check the API URL and the CORS settings."
+      : err.message, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+$("run").addEventListener("click", runAudit);
+$("sample").addEventListener("click", () => {
+  results[source] = { data: SOURCES[source].sample, label: "Sample data" };
+  showResults();
+  setStatus("Showing sample data. No cloud account was queried.");
+});
+$("only-findings").addEventListener("change", () => results[source] && renderTable());
+document.querySelectorAll("[role=tab]").forEach((tab) =>
+  tab.addEventListener("click", () => setSource(tab.dataset.source)));
+setSource("aws");
+</script>
+</body>
+</html>
